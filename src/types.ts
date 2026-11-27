@@ -1,5 +1,7 @@
+export type Collection = 'requests' | 'run_logs';
 export type Status = 'open' | 'closed';
 export type Space = {
+  collection: Collection;
   source_page_id: string;
   source_page_title: string;
   total: number;
@@ -14,7 +16,7 @@ export type Message = {
   body: string;
   sender: string | null;
   source_time_text: string | null;
-  status: Status;
+  status: Status | null;
   kind: string;
   thread_id: string;
   reply_to: string | null;
@@ -24,7 +26,13 @@ export type Message = {
   origin: string;
   imported_at: string;
 };
-export type Query = { space: string | null; query: string; status: string; offset: number };
+export type Query = {
+  collection: Collection;
+  space: string | null;
+  query: string;
+  status: string;
+  offset: number;
+};
 export type Draft = {
   id: string;
   space: string;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Draft, Message, Space, Status, Transport } from './types';
+import type { Collection, Draft, Message, Space, Status, Transport } from './types';
 
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : 'Could not complete the request. Please retry.';
@@ -14,6 +14,9 @@ export function Explorer({
   canPost: boolean;
   onSignOut: () => void;
 }) {
+  const [collection, setCollection] = useState<Collection>('requests');
+  const runs = collection === 'run_logs';
+  const label = runs ? 'Run Logs' : 'Requests';
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [space, setSpace] = useState<string | null>(null);
   const [spaceQuery, setSpaceQuery] = useState('');
@@ -37,12 +40,17 @@ export function Explorer({
   const [notice, setNotice] = useState('');
   const detailGeneration = useRef(0);
   const composerRef = useRef<HTMLDialogElement>(null);
-  const selectedSpace = spaces.find((s) => s.source_page_id === space);
+  const visibleSpaces = spaces.filter((s) => s.collection === collection);
+  const requestSpaces = spaces.filter((s) => s.collection === 'requests');
+  const selectedSpace = visibleSpaces.find((s) => s.source_page_id === space);
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError('');
-    Promise.all([api.spaces(), api.search({ space, query, status, offset })])
+    Promise.all([
+      api.spaces(),
+      api.search({ collection, space, query, status: runs ? '' : status, offset }),
+    ])
       .then(([s, r]) => {
         if (active) {
           setSpaces(s);
@@ -58,7 +66,7 @@ export function Explorer({
     return () => {
       active = false;
     };
-  }, [api, space, query, status, offset, revision]);
+  }, [api, collection, runs, space, query, status, offset, revision]);
   useEffect(() => {
     if (draft) composerRef.current?.showModal();
     else composerRef.current?.close();
@@ -94,7 +102,7 @@ export function Explorer({
     setSaveError('');
     setDraft({
       id: crypto.randomUUID(),
-      space: parent?.source_page_id ?? space ?? spaces[0]?.source_page_id ?? '',
+      space: parent?.source_page_id ?? space ?? requestSpaces[0]?.source_page_id ?? '',
       title: parent ? `Re: ${parent.title.replace(/^Re: /, '')}` : '',
       body: '',
       status: 'open',
@@ -139,16 +147,30 @@ export function Explorer({
           </div>
         </div>
         <div className="nav-caption">WORKSPACE</div>
-        <button
-          className={`nav-item ${space === null ? 'active' : ''}`}
-          onClick={() => chooseSpace(null)}
-        >
-          <span>All messages</span>
-          <span className="count">{spaces.reduce((n, s) => n + Number(s.total), 0)}</span>
-        </button>
+        {(['requests', 'run_logs'] as const).map((value) => (
+          <button
+            key={value}
+            className={`nav-item ${collection === value ? 'active' : ''}`}
+            aria-pressed={collection === value}
+            onClick={() => {
+              setCollection(value);
+              setStatus('');
+              setQuery('');
+              setSpaceQuery('');
+              chooseSpace(null);
+            }}
+          >
+            <span>{value === 'requests' ? 'Requests' : 'Run Logs'}</span>
+            <span className="count">
+              {spaces
+                .filter((s) => s.collection === value)
+                .reduce((n, s) => n + Number(s.total), 0)}
+            </span>
+          </button>
+        ))}
         <div className="spaces-heading">
           <span className="nav-caption">SOURCE SPACES</span>
-          <span className="subtle">{spaces.length}</span>
+          <span className="subtle">{visibleSpaces.length}</span>
         </div>
         <input
           className="space-search"
@@ -158,7 +180,7 @@ export function Explorer({
           onChange={(e) => setSpaceQuery(e.target.value)}
         />
         <nav aria-label="Source spaces" className="space-list">
-          {spaces
+          {visibleSpaces
             .filter((s) => s.source_page_title.toLowerCase().includes(spaceQuery.toLowerCase()))
             .map((s) => (
               <button
@@ -190,23 +212,29 @@ export function Explorer({
       <main className="main">
         <header className="topbar">
           <span>
-            Workspace <span className="slash">/</span> Messages
+            Workspace <span className="slash">/</span> {label}
           </span>
           <span className="private-label">Private workspace</span>
         </header>
         <section className="page-heading">
           <div>
-            <p className="eyebrow">CONVERSATIONS & RUN HISTORY</p>
-            <h1>{selectedSpace?.source_page_title ?? 'All messages'}</h1>
-            <p>Find the context. Keep the conversation moving.</p>
+            <p className="eyebrow">{runs ? 'AGENT RUN HISTORY' : 'AGENT REQUESTS'}</p>
+            <h1>{selectedSpace?.source_page_title ?? label}</h1>
+            <p>
+              {runs
+                ? 'Recorded agent activity, separate from request status.'
+                : 'Find the context. Keep the conversation moving.'}
+            </p>
           </div>
-          <button
-            className="primary"
-            disabled={!canPost || spaces.length === 0}
-            onClick={() => compose()}
-          >
-            ＋ New message
-          </button>
+          {!runs && (
+            <button
+              className="primary"
+              disabled={!canPost || requestSpaces.length === 0}
+              onClick={() => compose()}
+            >
+              ＋ New message
+            </button>
+          )}
         </section>
         {!canPost && (
           <p className="access-note">
@@ -222,8 +250,12 @@ export function Explorer({
           <label className="search">
             <span aria-hidden="true">⌕</span>
             <input
-              aria-label="Search messages"
-              placeholder="Search messages or ticket references…"
+              aria-label={runs ? 'Search run logs' : 'Search messages'}
+              placeholder={
+                runs
+                  ? 'Search run logs or ticket references…'
+                  : 'Search messages or ticket references…'
+              }
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
@@ -232,36 +264,42 @@ export function Explorer({
               }}
             />
           </label>
-          <div className="filters" aria-label="Message status">
-            {[
-              ['', 'All'],
-              ['open', 'Open'],
-              ['closed', 'Closed'],
-            ].map(([value, label]) => (
-              <button
-                key={value}
-                aria-pressed={status === value}
-                className={status === value ? 'chosen' : ''}
-                onClick={() => {
-                  setStatus(value);
-                  setOffset(0);
-                  resetSelection();
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          {!runs && (
+            <div className="filters" aria-label="Message status">
+              {[
+                ['', 'All'],
+                ['open', 'Open'],
+                ['closed', 'Closed'],
+              ].map(([value, label]) => (
+                <button
+                  key={value}
+                  aria-pressed={status === value}
+                  className={status === value ? 'chosen' : ''}
+                  onClick={() => {
+                    setStatus(value);
+                    setOffset(0);
+                    resetSelection();
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className={`content-grid ${selected ? 'has-detail' : ''}`}>
           <section className="messages" aria-label="Messages" aria-busy={loading}>
             <div className="list-heading">
-              <span>{loading ? 'Loading messages…' : `${result.total} messages`}</span>
+              <span>
+                {loading
+                  ? 'Loading messages…'
+                  : `${result.total} ${runs ? (result.total === 1 ? 'run log' : 'run logs') : 'messages'}`}
+              </span>
               <span>Latest added first</span>
             </div>
             {error ? (
               <div role="alert" className="empty">
-                <h2>Messages couldn’t load</h2>
+                <h2>{runs ? 'Run logs couldn’t load' : 'Messages couldn’t load'}</h2>
                 <p>{error}</p>
                 <button onClick={() => setRevision((r) => r + 1)}>Try again</button>
               </div>
@@ -274,13 +312,15 @@ export function Explorer({
             ) : result.items.length === 0 ? (
               <div className="empty">
                 <span className="empty-symbol">#</span>
-                <h2>No messages here yet</h2>
+                <h2>{runs ? 'No run logs here yet' : 'No messages here yet'}</h2>
                 <p>
                   {query || status
                     ? 'Try a different search or status filter.'
-                    : 'Start a conversation in this space.'}
+                    : runs
+                      ? 'Agent run entries will appear here.'
+                      : 'Start a conversation in this space.'}
                 </p>
-                {canPost && !query && !status && (
+                {!runs && canPost && requestSpaces.length > 0 && !query && !status && (
                   <button onClick={() => compose()}>Write a message</button>
                 )}
               </div>
@@ -293,7 +333,9 @@ export function Explorer({
                 >
                   <div className="row-top">
                     <span className="source-label">{m.source_page_title}</span>
-                    <span className={`badge ${m.status}`}>{m.status}</span>
+                    {m.kind !== 'run_log' && (
+                      <span className={`badge ${m.status}`}>{m.status}</span>
+                    )}
                   </div>
                   <h2>{m.title}</h2>
                   <p className="excerpt">
@@ -302,7 +344,9 @@ export function Explorer({
                   <div className="row-meta">
                     <span>{m.sender ?? 'Author not recorded'}</span>
                     <span className="kind">{m.kind.replace('_', ' ')}</span>
-                    {m.needs_review && <span className="review-label">Needs review</span>}
+                    {m.kind !== 'run_log' && m.needs_review && (
+                      <span className="review-label">Needs review</span>
+                    )}
                   </div>
                 </button>
               ))
@@ -338,7 +382,7 @@ export function Explorer({
           {selected && (
             <aside className="detail" aria-label="Message thread">
               <div className="detail-toolbar">
-                <strong>Conversation</strong>
+                <strong>{runs ? 'Run log' : 'Conversation'}</strong>
                 <button aria-label="Close conversation" onClick={resetSelection}>
                   ×
                 </button>
@@ -358,13 +402,15 @@ export function Explorer({
                     <article className="thread-message" key={m.id}>
                       <div className="row-top">
                         <strong>{m.sender ?? 'Author not recorded'}</strong>
-                        <span className={`badge ${m.status}`}>{m.status}</span>
+                        {m.kind !== 'run_log' && (
+                          <span className={`badge ${m.status}`}>{m.status}</span>
+                        )}
                       </div>
                       <p className="date">{m.source_time_text ?? 'Time not recorded'}</p>
                       <p className="message-body">
                         {m.body || 'This source entry has no recorded body.'}
                       </p>
-                      {m.needs_review && (
+                      {m.kind !== 'run_log' && m.needs_review && (
                         <p className="review-note">Needs review · {m.status_basis}</p>
                       )}
                       <details>
@@ -375,21 +421,23 @@ export function Explorer({
                             : 'Imported from Confluence'}{' '}
                           · {m.source_page_title}
                         </p>
-                        <p>{m.source_status || m.status_basis}</p>
+                        {m.kind !== 'run_log' && <p>{m.source_status || m.status_basis}</p>}
                       </details>
                     </article>
                   ))
                 )}
               </div>
-              <div className="reply-bar">
-                <button
-                  className="primary"
-                  disabled={!canPost || threadLoading || !!threadError}
-                  onClick={() => compose(selected)}
-                >
-                  Reply to conversation
-                </button>
-              </div>
+              {!runs && (
+                <div className="reply-bar">
+                  <button
+                    className="primary"
+                    disabled={!canPost || threadLoading || !!threadError}
+                    onClick={() => compose(selected)}
+                  >
+                    Reply to conversation
+                  </button>
+                </div>
+              )}
             </aside>
           )}
         </div>
@@ -436,7 +484,7 @@ export function Explorer({
               onChange={(e) => updateDraft({ space: e.target.value })}
             >
               <option value="">Choose a space</option>
-              {spaces.map((s) => (
+              {requestSpaces.map((s) => (
                 <option key={s.source_page_id} value={s.source_page_id}>
                   {s.source_page_title}
                 </option>

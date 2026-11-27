@@ -10,16 +10,17 @@ const columns =
   'id,workspace_id,source_page_id,source_page_title,title,body,sender,source_time_text,status,kind,thread_id,reply_to,needs_review,source_status,status_basis,origin,imported_at';
 export const transport: Transport = {
   async spaces() {
-    const { data, error } = await supabase.rpc('knowledge_space_summaries', {
+    const { data, error } = await supabase.rpc('knowledge_collection_spaces', {
       p_workspace: workspaceId,
     });
     if (error) throw new Error(error.message);
     return data as Space[];
   },
   async search(q: Query) {
-    const { data, error } = await supabase.rpc('knowledge_search_messages', {
+    const { data, error } = await supabase.rpc('knowledge_search_entries', {
       p_workspace: workspaceId,
       p_space: q.space,
+      p_collection: q.collection,
       p_query: q.query,
       p_status: q.status,
       p_offset: q.offset,
@@ -31,7 +32,7 @@ export const transport: Transport = {
     const rows: Message[] = [];
     for (let offset = 0; ; offset += 500) {
       const { data, error } = await supabase
-        .from('knowledge_messages')
+        .from('knowledge_entry_projection')
         .select(columns)
         .eq('workspace_id', workspaceId)
         .eq('thread_id', id)
